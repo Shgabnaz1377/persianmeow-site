@@ -1,0 +1,73 @@
+name: Deploy PersianMeow to persianmeow.shabnazghaffari.com
+
+# Builds PersianMeow from Shgabnaz1377/persianmeow (main) and serves it at the site root of this repo's Pages,
+# under the custom domain written to CNAME. Runs every 20 minutes but only rebuilds when persianmeow's main has moved.
+on:
+  schedule:
+    - cron: '*/20 * * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild even if persianmeow main has not changed
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.s.outputs.sha }}
+      changed: ${{ steps.s.outputs.changed }}
+    steps:
+      - id: s
+        run: |
+          sha=$(git ls-remote https://github.com/Shgabnaz1377/persianmeow refs/heads/main | cut -f1)
+          live=$(curl -fsS https://persianmeow.shabnazghaffari.com/version.txt 2>/dev/null || echo none)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          if [ "$sha" != "$live" ] || [ "${{ inputs.force }}" = "true" ]; then echo changed=true >> "$GITHUB_OUTPUT"; else echo changed=false >> "$GITHUB_OUTPUT"; fi
+          echo "persianmeow main $sha, live $live"
+  build:
+    needs: check
+    if: needs.check.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    env:
+      VITE_SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+      VITE_SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+      VITE_AUTH_PROVIDERS: ${{ vars.AUTH_PROVIDERS }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Shgabnaz1377/persianmeow
+          ref: ${{ needs.check.outputs.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Domain and version stamp
+        run: |
+          echo "persianmeow.shabnazghaffari.com" > dist/CNAME
+          echo "${{ needs.check.outputs.sha }}" > dist/version.txt
+          touch dist/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
