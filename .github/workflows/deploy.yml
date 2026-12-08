@@ -1,6 +1,6 @@
 name: Deploy PersianMeow to persianmeow.shabnazghaffari.com
 
-# Builds PersianMeow from Shgabnaz1377/persianmeow (main) and serves it at the site root of this repo's Pages,
+# Builds PersianMeow from the private Shgabnaz1377/persianmeow-app (main, read with the read-only deploy key in secret SOURCE_DEPLOY_KEY) and serves it at the site root of this repo's Pages,
 # under the custom domain written to CNAME. Runs every 20 minutes but only rebuilds when persianmeow's main has moved.
 on:
   schedule:
@@ -29,8 +29,13 @@ jobs:
       changed: ${{ steps.s.outputs.changed }}
     steps:
       - id: s
+        env:
+          KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
         run: |
-          sha=$(git ls-remote https://github.com/Shgabnaz1377/persianmeow refs/heads/main | cut -f1)
+          install -m 600 /dev/null "$RUNNER_TEMP/key" && echo "$KEY" > "$RUNNER_TEMP/key"
+          sha=$(GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/key -o StrictHostKeyChecking=accept-new" git ls-remote git@github.com:Shgabnaz1377/persianmeow-app.git refs/heads/main | cut -f1)
+          rm -f "$RUNNER_TEMP/key"
+          test -n "$sha"
           live=$(curl -fsS https://persianmeow.shabnazghaffari.com/version.txt 2>/dev/null || echo none)
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           if [ "$sha" != "$live" ] || [ "${{ inputs.force }}" = "true" ]; then echo changed=true >> "$GITHUB_OUTPUT"; else echo changed=false >> "$GITHUB_OUTPUT"; fi
@@ -46,7 +51,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          repository: Shgabnaz1377/persianmeow
+          repository: Shgabnaz1377/persianmeow-app
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
           ref: ${{ needs.check.outputs.sha }}
       - uses: actions/setup-node@v4
         with:
